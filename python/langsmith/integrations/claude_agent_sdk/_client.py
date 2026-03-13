@@ -280,7 +280,7 @@ def instrument_claude_client(original_class: Any) -> Any:
                     start_time = time.time()
 
                     # Check if this is a Task tool (subagent)
-                    if tool_name == "Task" and not parent_tool_use_id:
+                    if tool_name in ["Task", "Agent"] and not parent_tool_use_id:
                         # Extract subagent name
                         subagent_name = (
                             tool_input.get("subagent_type")

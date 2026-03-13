@@ -935,6 +935,102 @@ describe("wrapClaudeAgentSDK", () => {
     expect(messages[3].type).toBe("result");
   });
 
+  test("handles Agent tool for subagent tracing", async () => {
+    const mockSDK = {
+      ...createMockSDK(),
+      query: async function* (
+        _params: MockQueryParams
+      ): AsyncGenerator<MockSDKMessage, void, unknown> {
+        // Main agent spawns an Agent (subagent)
+        yield {
+          type: "assistant",
+          parent_tool_use_id: null,
+          message: {
+            id: "msg_1",
+            role: "assistant",
+            content: [
+              { type: "text", text: "Let me search for that." },
+              {
+                type: "tool_use",
+                id: "tool_use_1",
+                name: "Agent",
+                input: {
+                  subagent_type: "code-reviewer",
+                  prompt: "Review this code",
+                  description: "Review code for bugs",
+                },
+              },
+            ],
+            usage: { input_tokens: 20, output_tokens: 15 },
+          },
+        } as any;
+
+        // Subagent responds (parent_tool_use_id points to the Agent tool)
+        yield {
+          type: "assistant",
+          parent_tool_use_id: "tool_use_1",
+          message: {
+            id: "msg_2",
+            role: "assistant",
+            content: [
+              { type: "text", text: "I found some issues." },
+              {
+                type: "tool_use",
+                id: "tool_use_2",
+                name: "Read",
+                input: { file_path: "/src/main.ts" },
+              },
+            ],
+            usage: { input_tokens: 10, output_tokens: 8 },
+          },
+        } as any;
+
+        // Main agent continues after subagent completes
+        yield {
+          type: "assistant",
+          parent_tool_use_id: null,
+          message: {
+            id: "msg_3",
+            role: "assistant",
+            content: [{ type: "text", text: "The review is complete." }],
+            usage: { input_tokens: 15, output_tokens: 10 },
+          },
+        } as any;
+
+        yield {
+          type: "result",
+          usage: { input_tokens: 45, output_tokens: 33 },
+          num_turns: 3,
+        };
+      },
+    };
+
+    const wrapped = wrapClaudeAgentSDK(mockSDK);
+    const messages: any[] = [];
+
+    for await (const message of wrapped.query({ prompt: "Review my code" })) {
+      messages.push(message);
+    }
+
+    expect(messages.length).toBe(4);
+
+    // First message spawns Agent tool
+    expect(messages[0].type).toBe("assistant");
+    expect(messages[0].parent_tool_use_id).toBeNull();
+    expect(messages[0].message.content[1].name).toBe("Agent");
+
+    // Second message is from subagent
+    expect(messages[1].type).toBe("assistant");
+    expect(messages[1].parent_tool_use_id).toBe("tool_use_1");
+
+    // Third message is back to main agent
+    expect(messages[2].type).toBe("assistant");
+    expect(messages[2].parent_tool_use_id).toBeNull();
+
+    // Result
+    expect(messages[3].type).toBe("result");
+  });
+
   test("captures per-model usage from modelUsage", async () => {
     const { client, callSpy } = mockClient();
     const mockSDK = {
